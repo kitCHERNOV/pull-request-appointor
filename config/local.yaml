@@ -1,0 +1,7 @@
+http_server:
+  address: "localhost:8081"
+db_path:
+  host: "localhost"
+  port: "5431"
+  dbname: "pr_manager"
+  ssl_mode: "disable"
