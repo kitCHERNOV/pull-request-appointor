@@ -30,9 +30,10 @@ type HTTPServer struct {
 
 func MustLoad() *Config {
 	const op = "config.config.MustLoad"
+	// Load .env file if it exists (optional for Docker environments)
 	err := godotenv.Load()
 	if err != nil {
-		log.Fatalf("Loc: %s, Err: %v", op, err)
+		log.Printf("Warning: .env file not found, using environment variables")
 	}
 
 	configPath := os.Getenv("CONFIG_PATH")

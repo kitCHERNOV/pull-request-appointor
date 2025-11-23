@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS pull_requests (
     title TEXT NOT NULL,
     author TEXT NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('OPEN', 'MERGED')),
-    created_at TIMESTAMP NOT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT now(),
     updated_at TIMESTAMP,
     closed_at TIMESTAMP
 );

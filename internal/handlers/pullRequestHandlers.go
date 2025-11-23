@@ -4,9 +4,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"strconv"
 	"pr-manager/internal/models"
 	"pr-manager/internal/service/postgres"
+	"strconv"
 )
 
 func CreatePullRequest(conn *postgres.Connection) func(http.ResponseWriter, *http.Request) {
@@ -137,6 +137,18 @@ func AddReviewerToPR(conn *postgres.Connection) func(http.ResponseWriter, *http.
 			return
 		}
 
+		// Check PR status - cannot modify reviewers for merged PR
+		status, err := conn.GetPRStatus(prID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		if status == "MERGED" {
+			http.Error(w, "cannot add reviewer to merged PR", http.StatusForbidden)
+			return
+		}
+
 		reviewerID, err := strconv.Atoi(reviewerIDStr)
 		if err != nil {
 			http.Error(w, "invalid reviewer id", http.StatusBadRequest)
@@ -183,6 +195,18 @@ func RemoveReviewerFromPR(conn *postgres.Connection) func(http.ResponseWriter, *
 			return
 		}
 
+		// Check PR status - cannot modify reviewers for merged PR
+		status, err := conn.GetPRStatus(prID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		if status == "MERGED" {
+			http.Error(w, "cannot remove reviewer from merged PR", http.StatusForbidden)
+			return
+		}
+
 		reviewerID, err := strconv.Atoi(reviewerIDStr)
 		if err != nil {
 			http.Error(w, "invalid reviewer id", http.StatusBadRequest)
@@ -199,4 +223,94 @@ func RemoveReviewerFromPR(conn *postgres.Connection) func(http.ResponseWriter, *
 		w.WriteHeader(http.StatusOK)
 	}
 
+}
+
+func ReassignReviewer(conn *postgres.Connection) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		prIDStr := r.URL.Query().Get("pr_id")
+		oldReviewerIDStr := r.URL.Query().Get("old_reviewer_id")
+
+		if prIDStr == "" || oldReviewerIDStr == "" {
+			http.Error(w, "pr_id and old_reviewer_id are required", http.StatusBadRequest)
+			return
+		}
+
+		prID, err := strconv.Atoi(prIDStr)
+		if err != nil {
+			http.Error(w, "invalid pr id", http.StatusBadRequest)
+			return
+		}
+
+		oldReviewerID, err := strconv.Atoi(oldReviewerIDStr)
+		if err != nil {
+			http.Error(w, "invalid reviewer id", http.StatusBadRequest)
+			return
+		}
+
+		// service logic
+		err = conn.ReassignReviewer(prID, oldReviewerID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+	}
+
+}
+
+func GetPullRequests(conn *postgres.Connection) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		pullRequests, err := conn.GetPullRequests()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(pullRequests)
+	}
+}
+
+func GetPullRequest(conn *postgres.Connection) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		prIDStr := r.URL.Query().Get("id")
+		if prIDStr == "" {
+			http.Error(w, "pull request id is required", http.StatusBadRequest)
+			return
+		}
+
+		prID, err := strconv.Atoi(prIDStr)
+		if err != nil {
+			http.Error(w, "invalid pull request id", http.StatusBadRequest)
+			return
+		}
+
+		pr, err := conn.GetPullRequestByID(prID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(pr)
+	}
 }

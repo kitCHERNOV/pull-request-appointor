@@ -1,0 +1,7 @@
+http_server:
+  address: "0.0.0.0:8081"
+db_path:
+  host: "postgres"
+  port: "5432"
+  dbname: "pr_manager"
+  ssl_mode: "disable"

@@ -19,5 +19,24 @@ services:
       timeout: 5s
       retries: 5
 
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pr-manager-app
+    environment:
+      CONFIG_PATH: ./config/docker.yaml
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: pr_manager
+      PORT: 5432
+      SSL_MODE: disable
+    ports:
+      - "8081:8081"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   postgres_data:

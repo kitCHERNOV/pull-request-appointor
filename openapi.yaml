@@ -1,0 +1,854 @@
+openapi: 3.0.3
+info:
+  title: PR Manager API
+  description: |
+    API для управления пул реквестами с автоматическим назначением ревьюеров на основе команд.
+
+    **Основные возможности:**
+    - Автоматическое назначение до 2 ревьюеров из команды автора при создании PR
+    - Переназначение ревьюеров
+    - Управление командами и пользователями
+    - Защита от изменений в смерженных PR
+  version: 1.0.0
+  contact:
+    name: PR Manager Support
+
+servers:
+  - url: http://localhost:8081
+    description: Local development server
+
+tags:
+  - name: Pull Requests
+    description: Операции с пул реквестами
+  - name: Reviewers
+    description: Управление ревьюерами
+  - name: Teams
+    description: Управление командами
+  - name: Users
+    description: Управление пользователями
+
+paths:
+  # ==================== PULL REQUEST ENDPOINTS ====================
+
+  /pr/create:
+    post:
+      tags:
+        - Pull Requests
+      summary: Создать новый Pull Request
+      description: |
+        Создает новый PR и автоматически назначает до 2 ревьюеров из команды автора.
+
+        **Логика назначения:**
+        - Находит команду автора
+        - Выбирает активных пользователей (is_active=true)
+        - Исключает автора PR
+        - Случайно выбирает до 2 ревьюеров
+      operationId: createPullRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PullRequestInput'
+            examples:
+              newPR:
+                summary: Новый PR
+                value:
+                  id: 101
+                  title: "Add new feature for user authentication"
+                  author: "john_doe"
+                  author_id: 5
+                  status: "OPEN"
+      responses:
+        '201':
+          description: PR успешно создан и ревьюеры назначены
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /pr/update:
+    put:
+      tags:
+        - Pull Requests
+      summary: Обновить Pull Request
+      description: Обновляет метаданные существующего PR
+      operationId: updatePullRequest
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PullRequestInput'
+            examples:
+              updateStatus:
+                summary: Изменить статус на MERGED
+                value:
+                  id: 101
+                  title: "Add new feature for user authentication"
+                  author: "john_doe"
+                  author_id: 5
+                  status: "MERGED"
+      responses:
+        '200':
+          description: PR успешно обновлен
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /pr/delete:
+    delete:
+      tags:
+        - Pull Requests
+      summary: Удалить Pull Request
+      description: Удаляет PR и все связанные записи о ревьюерах
+      operationId: deletePullRequest
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID пул реквеста
+          example: 101
+      responses:
+        '200':
+          description: PR успешно удален
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /pr/list:
+    get:
+      tags:
+        - Pull Requests
+      summary: Получить список всех Pull Requests
+      description: Возвращает все PR с информацией о назначенных ревьюерах
+      operationId: getPullRequests
+      responses:
+        '200':
+          description: Список PR успешно получен
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/PullRequest'
+              examples:
+                prList:
+                  summary: Пример списка PR
+                  value:
+                    - id: 101
+                      title: "Add authentication"
+                      author: "john_doe"
+                      author_id: 5
+                      status: "OPEN"
+                      reviewers:
+                        - id: 7
+                          name: "jane_smith"
+                        - id: 9
+                          name: "bob_jones"
+                      created_at: "2025-11-20T10:00:00Z"
+                      updated_at: "2025-11-20T10:00:00Z"
+                      closed_at: ""
+                    - id: 102
+                      title: "Fix bug in login"
+                      author: "alice_wonder"
+                      author_id: 8
+                      status: "MERGED"
+                      reviewers:
+                        - id: 5
+                          name: "john_doe"
+                      created_at: "2025-11-19T14:30:00Z"
+                      updated_at: "2025-11-20T09:15:00Z"
+                      closed_at: "2025-11-20T09:15:00Z"
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /pr/get:
+    get:
+      tags:
+        - Pull Requests
+      summary: Получить конкретный Pull Request
+      description: Возвращает детальную информацию о PR с ревьюерами
+      operationId: getPullRequest
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID пул реквеста
+          example: 101
+      responses:
+        '200':
+          description: PR успешно получен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PullRequest'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ==================== REVIEWER ENDPOINTS ====================
+
+  /pr/reviewer/add:
+    post:
+      tags:
+        - Reviewers
+      summary: Добавить ревьюера к PR
+      description: |
+        Вручную добавляет ревьюера к существующему PR.
+
+        **Ограничения:**
+        - Нельзя добавить ревьюера к смерженному PR (status=MERGED)
+      operationId: addReviewerToPR
+      parameters:
+        - name: pr_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID пул реквеста
+          example: 101
+        - name: reviewer_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID ревьюера (пользователя)
+          example: 7
+        - name: review_order
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: Порядок ревью (приоритет)
+          example: 1
+      responses:
+        '200':
+          description: Ревьюер успешно добавлен
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Запрещено (попытка изменить смерженный PR)
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "cannot add reviewer to merged PR"
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /pr/reviewer/remove:
+    delete:
+      tags:
+        - Reviewers
+      summary: Удалить ревьюера из PR
+      description: |
+        Удаляет ревьюера из существующего PR.
+
+        **Ограничения:**
+        - Нельзя удалить ревьюера из смерженного PR (status=MERGED)
+      operationId: removeReviewerFromPR
+      parameters:
+        - name: pr_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID пул реквеста
+          example: 101
+        - name: reviewer_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID ревьюера для удаления
+          example: 7
+      responses:
+        '200':
+          description: Ревьюер успешно удален
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Запрещено (попытка изменить смерженный PR)
+          content:
+            text/plain:
+              schema:
+                type: string
+              example: "cannot remove reviewer from merged PR"
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /pr/reviewer/reassign:
+    post:
+      tags:
+        - Reviewers
+      summary: Переназначить ревьюера
+      description: |
+        Заменяет существующего ревьюера на нового из той же команды.
+
+        **Логика переназначения:**
+        - Находит команду старого ревьюера
+        - Выбирает активных членов команды
+        - Исключает старого ревьюера и автора PR
+        - Случайно выбирает нового ревьюера
+
+        **Ограничения:**
+        - Нельзя переназначить ревьюера для смерженного PR
+      operationId: reassignReviewer
+      parameters:
+        - name: pr_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID пул реквеста
+          example: 101
+        - name: old_reviewer_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID текущего ревьюера для замены
+          example: 7
+      responses:
+        '200':
+          description: Ревьюер успешно переназначен
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ==================== TEAM ENDPOINTS ====================
+
+  /team/create:
+    post:
+      tags:
+        - Teams
+      summary: Создать новую команду
+      operationId: createTeam
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamInput'
+            examples:
+              newTeam:
+                summary: Новая команда
+                value:
+                  id: 10
+                  team_name: "Backend Team"
+      responses:
+        '201':
+          description: Команда успешно создана
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /team/update:
+    put:
+      tags:
+        - Teams
+      summary: Обновить команду
+      operationId: updateTeam
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TeamInput'
+            examples:
+              updateTeamName:
+                summary: Изменить название команды
+                value:
+                  id: 10
+                  team_name: "Backend Development Team"
+      responses:
+        '200':
+          description: Команда успешно обновлена
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /team/delete:
+    delete:
+      tags:
+        - Teams
+      summary: Удалить команду
+      description: Удаляет команду и все связи с пользователями (cascade)
+      operationId: deleteTeam
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID команды
+          example: 10
+      responses:
+        '200':
+          description: Команда успешно удалена
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /team/list:
+    get:
+      tags:
+        - Teams
+      summary: Получить список всех команд
+      operationId: getTeams
+      responses:
+        '200':
+          description: Список команд успешно получен
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Team'
+              examples:
+                teamList:
+                  summary: Пример списка команд
+                  value:
+                    - id: 1
+                      team_name: "Frontend Team"
+                      team_users: []
+                    - id: 2
+                      team_name: "Backend Team"
+                      team_users: []
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /team/get:
+    get:
+      tags:
+        - Teams
+      summary: Получить конкретную команду
+      description: Возвращает команду со списком всех участников
+      operationId: getTeam
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID команды
+          example: 10
+      responses:
+        '200':
+          description: Команда успешно получена
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Team'
+              examples:
+                teamWithUsers:
+                  summary: Команда с участниками
+                  value:
+                    id: 10
+                    team_name: "Backend Team"
+                    team_users:
+                      - id: 5
+                        name: "john_doe"
+                      - id: 7
+                        name: "jane_smith"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /team/user/add:
+    post:
+      tags:
+        - Teams
+      summary: Добавить пользователя в команду
+      operationId: addUserToTeam
+      parameters:
+        - name: team_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID команды
+          example: 10
+        - name: user_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID пользователя
+          example: 5
+      responses:
+        '200':
+          description: Пользователь успешно добавлен в команду
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /team/user/remove:
+    delete:
+      tags:
+        - Teams
+      summary: Удалить пользователя из команды
+      operationId: removeUserFromTeam
+      parameters:
+        - name: team_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID команды
+          example: 10
+        - name: user_id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID пользователя
+          example: 5
+      responses:
+        '200':
+          description: Пользователь успешно удален из команды
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  # ==================== USER ENDPOINTS ====================
+
+  /user/create:
+    post:
+      tags:
+        - Users
+      summary: Создать нового пользователя
+      description: Создает пользователя со статусом is_active=true по умолчанию
+      operationId: createUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+            examples:
+              newUser:
+                summary: Новый пользователь
+                value:
+                  id: 15
+                  name: "alice_wonder"
+      responses:
+        '201':
+          description: Пользователь успешно создан
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /user/update:
+    put:
+      tags:
+        - Users
+      summary: Обновить пользователя
+      description: Обновляет имя пользователя и статус активности
+      operationId: updateUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserInput'
+            examples:
+              updateUser:
+                summary: Изменить имя пользователя
+                value:
+                  id: 15
+                  name: "alice_wonderland"
+      responses:
+        '200':
+          description: Пользователь успешно обновлен
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /user/delete:
+    delete:
+      tags:
+        - Users
+      summary: Удалить пользователя
+      description: Полное удаление пользователя из системы
+      operationId: deleteUser
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID пользователя
+          example: 15
+      responses:
+        '200':
+          description: Пользователь успешно удален
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /user/list:
+    get:
+      tags:
+        - Users
+      summary: Получить список всех пользователей
+      operationId: getUsers
+      responses:
+        '200':
+          description: Список пользователей успешно получен
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/User'
+              examples:
+                userList:
+                  summary: Пример списка пользователей
+                  value:
+                    - id: 5
+                      name: "john_doe"
+                    - id: 7
+                      name: "jane_smith"
+                    - id: 8
+                      name: "bob_jones"
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /user/get:
+    get:
+      tags:
+        - Users
+      summary: Получить конкретного пользователя
+      operationId: getUser
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+          description: ID пользователя
+          example: 5
+      responses:
+        '200':
+          description: Пользователь успешно получен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+              examples:
+                user:
+                  summary: Пример пользователя
+                  value:
+                    id: 5
+                    name: "john_doe"
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+# ==================== COMPONENTS ====================
+
+components:
+  schemas:
+    User:
+      type: object
+      description: Модель пользователя (поле is_active не экспортируется в JSON)
+      properties:
+        id:
+          type: integer
+          description: Уникальный идентификатор пользователя
+          example: 5
+        name:
+          type: string
+          description: Имя пользователя
+          example: "john_doe"
+      required:
+        - id
+        - name
+
+    UserInput:
+      type: object
+      description: Данные для создания/обновления пользователя
+      properties:
+        id:
+          type: integer
+          description: ID пользователя (обязательно для обновления)
+          example: 5
+        name:
+          type: string
+          description: Имя пользователя
+          example: "john_doe"
+      required:
+        - id
+        - name
+
+    Team:
+      type: object
+      description: Модель команды с участниками
+      properties:
+        id:
+          type: integer
+          description: Уникальный идентификатор команды
+          example: 10
+        team_name:
+          type: string
+          description: Название команды
+          example: "Backend Team"
+        team_users:
+          type: array
+          description: Список участников команды
+          items:
+            $ref: '#/components/schemas/User'
+      required:
+        - id
+        - team_name
+
+    TeamInput:
+      type: object
+      description: Данные для создания/обновления команды
+      properties:
+        id:
+          type: integer
+          description: ID команды
+          example: 10
+        team_name:
+          type: string
+          description: Название команды
+          example: "Backend Team"
+      required:
+        - id
+        - team_name
+
+    PullRequest:
+      type: object
+      description: Модель Pull Request с ревьюерами
+      properties:
+        id:
+          type: integer
+          description: Уникальный идентификатор PR
+          example: 101
+        title:
+          type: string
+          description: Название PR
+          example: "Add user authentication feature"
+        author:
+          type: string
+          description: Имя автора PR
+          example: "john_doe"
+        author_id:
+          type: integer
+          description: ID автора PR (используется для автоназначения ревьюеров)
+          example: 5
+        status:
+          type: string
+          enum: [OPEN, MERGED]
+          description: Статус PR
+          example: "OPEN"
+        reviewers:
+          type: array
+          description: Список назначенных ревьюеров
+          items:
+            $ref: '#/components/schemas/User'
+        created_at:
+          type: string
+          format: date-time
+          description: Дата создания PR
+          example: "2025-11-20T10:00:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          description: Дата последнего обновления PR
+          example: "2025-11-20T10:00:00Z"
+        closed_at:
+          type: string
+          format: date-time
+          description: Дата закрытия PR (пусто если не закрыт)
+          example: ""
+      required:
+        - id
+        - title
+        - author
+        - author_id
+        - status
+
+    PullRequestInput:
+      type: object
+      description: Данные для создания/обновления PR
+      properties:
+        id:
+          type: integer
+          description: ID пул реквеста
+          example: 101
+        title:
+          type: string
+          description: Название PR
+          example: "Add user authentication feature"
+        author:
+          type: string
+          description: Имя автора PR
+          example: "john_doe"
+        author_id:
+          type: integer
+          description: ID автора PR (требуется для автоназначения)
+          example: 5
+        status:
+          type: string
+          enum: [OPEN, MERGED]
+          description: Статус PR
+          example: "OPEN"
+      required:
+        - id
+        - title
+        - author
+        - author_id
+        - status
+
+    Error:
+      type: object
+      properties:
+        message:
+          type: string
+          description: Описание ошибки
+          example: "invalid pull request id"
+
+  responses:
+    BadRequest:
+      description: Неверный запрос (отсутствуют обязательные параметры или неверный формат)
+      content:
+        text/plain:
+          schema:
+            type: string
+          examples:
+            missingParam:
+              summary: Отсутствует параметр
+              value: "pr_id and reviewer_id are required"
+            invalidFormat:
+              summary: Неверный формат
+              value: "invalid pull request id"
+
+    InternalError:
+      description: Внутренняя ошибка сервера
+      content:
+        text/plain:
+          schema:
+            type: string
+          example: "database connection error"

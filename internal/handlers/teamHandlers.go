@@ -186,3 +186,53 @@ func RemoveUserFromTeam(conn *postgres.Connection) func(http.ResponseWriter, *ht
 	}
 
 }
+
+func GetTeams(conn *postgres.Connection) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		teams, err := conn.GetTeams()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(teams)
+	}
+}
+
+func GetTeam(conn *postgres.Connection) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+
+		if r.Method != http.MethodGet {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+
+		teamIDStr := r.URL.Query().Get("id")
+		if teamIDStr == "" {
+			http.Error(w, "team id is required", http.StatusBadRequest)
+			return
+		}
+
+		teamID, err := strconv.Atoi(teamIDStr)
+		if err != nil {
+			http.Error(w, "invalid team id", http.StatusBadRequest)
+			return
+		}
+
+		team, err := conn.GetTeamByID(teamID)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(team)
+	}
+}

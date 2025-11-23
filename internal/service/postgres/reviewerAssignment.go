@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"errors"
 	"math/rand"
 	"time"
 )
@@ -90,13 +91,11 @@ func (c *Connection) getActiveTeamMembers(teamID int, excludeUserID int) ([]int,
 	return candidates, nil
 }
 
-// selectReviewers randomly selects up to maxCount reviewers from candidates
 func selectReviewers(candidates []int, maxCount int) []int {
 	if len(candidates) <= maxCount {
 		return candidates
 	}
 
-	// Shuffle candidates
 	shuffled := make([]int, len(candidates))
 	copy(shuffled, candidates)
 	rand.Shuffle(len(shuffled), func(i, j int) {
@@ -104,4 +103,114 @@ func selectReviewers(candidates []int, maxCount int) []int {
 	})
 
 	return shuffled[:maxCount]
+}
+
+func (c *Connection) ReassignReviewer(prID int, oldReviewerID int) error {
+	status, err := c.GetPRStatus(prID)
+	if err != nil {
+		return err
+	}
+
+	if status == "MERGED" {
+		return errors.New("cannot reassign reviewer for merged PR")
+	}
+
+	authorID, err := c.getPRAuthor(prID)
+	if err != nil {
+		return err
+	}
+
+	teamID, err := c.getAuthorTeam(oldReviewerID)
+	if err != nil {
+		return err
+	}
+
+	candidates, err := c.getActiveTeamMembersExcluding(teamID, []int{oldReviewerID, authorID})
+	if err != nil {
+		return err
+	}
+
+	if len(candidates) == 0 {
+		return errors.New("no available candidates for reassignment")
+	}
+
+	newReviewerID := candidates[rand.Intn(len(candidates))]
+
+	const query = `
+		UPDATE pull_request_reviewers
+		SET reviewer_id = $1
+		WHERE pull_request_id = $2 AND reviewer_id = $3
+	`
+
+	result, err := c.DB.Exec(query, newReviewerID, prID, oldReviewerID)
+	if err != nil {
+		return err
+	}
+
+	rowsAffected, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+
+	if rowsAffected == 0 {
+		return errors.New("reviewer not found in pull request")
+	}
+
+	return nil
+}
+
+func (c *Connection) getPRAuthor(prID int) (int, error) {
+	const query = "SELECT author FROM pull_requests WHERE id = $1"
+
+	var authorName string
+	err := c.DB.QueryRow(query, prID).Scan(&authorName)
+	if err != nil {
+		return 0, err
+	}
+
+	const userQuery = "SELECT id FROM users WHERE name = $1"
+	var authorID int
+	err = c.DB.QueryRow(userQuery, authorName).Scan(&authorID)
+	if err != nil {
+		return 0, err
+	}
+
+	return authorID, nil
+}
+
+func (c *Connection) getActiveTeamMembersExcluding(teamID int, excludeUserIDs []int) ([]int, error) {
+	const query = `
+		SELECT u.id FROM users u
+		JOIN team_users tu ON u.id = tu.user_id
+		WHERE tu.team_id = $1
+		AND u.is_active = true
+	`
+
+	rows, err := c.DB.Query(query, teamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var candidates []int
+	for rows.Next() {
+		var userID int
+		if err := rows.Scan(&userID); err != nil {
+			return nil, err
+		}
+
+		excluded := false
+		for _, excludeID := range excludeUserIDs {
+			if userID == excludeID {
+				excluded = true
+				break
+			}
+		}
+
+		if !excluded {
+			candidates = append(candidates, userID)
+		}
+	}
+
+	return candidates, rows.Err()
 }
